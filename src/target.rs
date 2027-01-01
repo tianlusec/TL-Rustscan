@@ -125,37 +125,39 @@ async fn process_input(input: &str) -> Result<Vec<Target>> {
     } else if cleaned.to_lowercase().starts_with("https://") {
         cleaned = &cleaned[8..];
     }
-    if let Some(idx) = cleaned.find('/') {
-        cleaned = &cleaned[..idx];
-    }
+    if !cleaned.is_empty() {
+        if let Ok(net) = cleaned.parse::<IpNet>() {
+            if (net.addr().is_ipv4() && net.prefix_len() == 32)
+                || (net.addr().is_ipv6() && net.prefix_len() == 128)
+            {
+                targets.push(Target {
+                    host: crate::scanner::probes::format_host(net.addr()),
+                    ip: net.addr(),
+                });
+                return Ok(targets);
+            }
 
-    if let Ok(net) = cleaned.parse::<IpNet>() {
-        if (net.addr().is_ipv4() && net.prefix_len() == 32)
-            || (net.addr().is_ipv6() && net.prefix_len() == 128)
-        {
-            targets.push(Target {
-                host: crate::scanner::probes::format_host(net.addr()),
-                ip: net.addr(),
-            });
+            let prefix = net.prefix_len();
+            let is_too_large = match net {
+                IpNet::V4(_) => prefix < 16,
+                IpNet::V6(_) => prefix < 112,
+            };
+
+            if is_too_large {
+                warn!("网段 {} 过大，超过建议上限，仅处理前 100000 个", input);
+            }
+            for ip in net.hosts().take(100000) {
+                targets.push(Target {
+                    host: crate::scanner::probes::format_host(ip),
+                    ip,
+                });
+            }
             return Ok(targets);
         }
+    }
 
-        let prefix = net.prefix_len();
-        let is_too_large = match net {
-            IpNet::V4(_) => prefix < 16,
-            IpNet::V6(_) => prefix < 112,
-        };
-
-        if is_too_large {
-            warn!("网段 {} 过大，超过建议上限，仅处理前 100000 个", input);
-        }
-        for ip in net.hosts().take(100000) {
-            targets.push(Target {
-                host: crate::scanner::probes::format_host(ip),
-                ip,
-            });
-        }
-        return Ok(targets);
+    if let Some(idx) = cleaned.find('/') {
+        cleaned = &cleaned[..idx];
     }
 
     if let Some(dash_idx) = cleaned.find('-') {
@@ -272,4 +274,38 @@ async fn process_input(input: &str) -> Result<Vec<Target>> {
         }
     }
     Ok(targets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_cidr_subnet_expands_all_hosts() {
+        let targets = resolve_targets(&["192.168.1.0/24".to_string()], None, &[])
+            .await
+            .expect("resolve /24 CIDR");
+        assert_eq!(targets.len(), 254, "expected 254 hosts for /24 subnet");
+    }
+
+    #[tokio::test]
+    async fn test_multiple_cidr_subnets_expand_all_hosts() {
+        let targets = resolve_targets(
+            &["192.168.1.0/24".to_string(), "192.168.2.0/24".to_string()],
+            None,
+            &[],
+        )
+        .await
+        .expect("resolve multiple /24 CIDRs");
+        assert_eq!(targets.len(), 508, "expected 508 hosts for two /24 subnets");
+    }
+
+    #[tokio::test]
+    async fn test_url_path_still_stripped_for_non_cidr() {
+        let targets = process_input("http://127.0.0.1/admin/login")
+            .await
+            .expect("resolve url with path");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].ip.to_string(), "127.0.0.1");
+    }
 }
