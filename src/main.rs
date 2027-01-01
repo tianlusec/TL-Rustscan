@@ -21,10 +21,10 @@ fn print_banner() {
     | |  | |    |  _  / | | / __| __/ __|/ __/ _` | '_ \ 
     | |  | |____| | \ \ |_| \__ \ |_\__ \ (_| (_| | | | |
     |_|  |______|_|  \_\__,_|___/\__|___/\___\__,_|_| |_|
-    TL-Rustscan v2.3.0 - Fast & Comprehensive Port Scanner
+    TL-Rustscan v{} - Fast & Comprehensive Port Scanner
     此工具由天禄实验室开发
     "#;
-    eprintln!("{}", banner);
+    eprintln!("{}", banner.replace("{}", env!("CARGO_PKG_VERSION")));
 }
 
 fn init_logging(
